@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Networking/Networking.csproj" />
+  <Project Path="SnakeGameClient/SnakeGameClient.csproj" />
+</Solution>

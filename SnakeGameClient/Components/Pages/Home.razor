@@ -1,0 +1,715 @@
+﻿
+@page "/"
+@rendermode InteractiveServer
+@using SnakeGameClient.Controllers
+@using SnakeGameClient.Models
+@using System.Globalization
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+@inject GameController Controller
+@implements IDisposable
+
+<main class="snake-page">
+
+    @* Application header *@
+    <header class="snake-topbar">
+        <div class="brand">
+            <span class="brand-mark">S</span>
+            <div>
+                <div class="brand-name">SNAKE ARENA</div>
+                <div class="brand-subtitle">
+                    REAL-TIME MULTIPLAYER
+                </div>
+            </div>
+        </div>
+
+        <span class="connection-pill @(Controller.IsConnected ? "online" : "offline")">
+            <span class="status-dot"></span>
+            @(Controller.IsConnected ? "CONNECTED" : "OFFLINE")
+        </span>
+    </header>
+
+    @* Welcome screen *@
+    @if (!isPlaying)
+    {
+        <section class="lobby-card">
+
+            <div class="eyebrow">READY TO PLAY?</div>
+
+            <h1>Enter the arena.</h1>
+
+            <p class="lobby-description">
+                Join a live Snake world, collect powerups,
+                and climb the leaderboard.
+            </p>
+
+            <div class="connection-form">
+
+                <div class="form-field">
+                    <label for="snake-player-name">
+                        PLAYER NAME
+                    </label>
+
+                    <input id="snake-player-name"
+                           class="game-input"
+                           @bind="playerName"
+                           @bind:event="oninput"
+                           maxlength="24"
+                           placeholder="Enter your name" />
+                </div>
+
+                <div class="connection-row">
+
+                    <div class="form-field">
+                        <label for="snake-host">
+                            SERVER ADDRESS
+                        </label>
+
+                        <input id="snake-host"
+                               class="game-input"
+                               @bind="host" />
+                    </div>
+
+                    <div class="form-field">
+                        <label for="snake-port">
+                            PORT
+                        </label>
+
+                        <input id="snake-port"
+                               class="game-input"
+                               type="number"
+                               min="1"
+                               max="65535"
+                               @bind="port" />
+                    </div>
+
+                </div>
+
+                <button type="button"
+                        class="primary-button"
+                        @onclick="StartGame"
+                        disabled="@(isConnecting || string.IsNullOrWhiteSpace(playerName))">
+
+                    @(isConnecting ? "CONNECTING..." : "START GAME")
+                </button>
+
+                <p class="connection-message"
+                   role="status">
+                    @status
+                </p>
+
+            </div>
+        </section>
+    }
+
+    @* Active game screen *@
+    else if (Controller.IsConnected)
+    {
+        <section class="play-area">
+
+            @* Game title and action buttons *@
+            <div class="game-title-row">
+
+                <div>
+                    <div class="eyebrow">LIVE MATCH</div>
+
+                    <h1>Welcome, @playerName!</h1>
+
+                    <p class="game-subtitle">
+                        World @Controller.World.Size × @Controller.World.Size
+
+                        <span class="separator">·</span>
+
+                        Player ID @Controller.World.PlayerId
+                    </p>
+                </div>
+
+                <div class="action-buttons">
+
+                    <button type="button"
+                            class="secondary-button"
+                            @onclick="FocusGameBoard">
+                        FOCUS BOARD
+                    </button>
+
+                    <button type="button"
+                            class="danger-button"
+                            @onclick="EndGame">
+                        END GAME
+                    </button>
+
+                </div>
+
+            </div>
+
+            @* Player statistics *@
+            <div class="stats-grid">
+
+                <article class="stat-card">
+                    <span class="stat-label">
+                        YOUR SCORE
+                    </span>
+
+                    <strong class="stat-value">
+                        @(CurrentSnake?.Score ?? 0)
+                    </strong>
+                </article>
+
+                <article class="stat-card">
+                    <span class="stat-label">
+                        YOUR STATUS
+                    </span>
+
+                    <strong class="stat-value status-value">
+                        @PlayerStatus
+                    </strong>
+                </article>
+
+                <article class="stat-card">
+                    <span class="stat-label">
+                        SNAKES
+                    </span>
+
+                    <strong class="stat-value">
+                        @Controller.World.Snakes.Count
+                    </strong>
+                </article>
+
+                <article class="stat-card">
+                    <span class="stat-label">
+                        POWERUPS
+                    </span>
+
+                    <strong class="stat-value">
+                        @Controller.World.Powerups.Count
+                    </strong>
+                </article>
+
+            </div>
+
+            @* Game board title *@
+            <div class="board-heading">
+
+                <h2>Game World</h2>
+
+                <span>
+                    WASD / ARROW KEYS TO MOVE
+                </span>
+
+            </div>
+
+            @* Interactive camera zoom controls *@
+            <div class="zoom-controls">
+
+                <span>CAMERA ZOOM</span>
+
+                <button type="button"
+                        class="secondary-button"
+                        @onclick="ZoomOut">
+                    −
+                </button>
+
+                <input type="range"
+                       class="zoom-slider"
+                       min="35"
+                       max="200"
+                       step="5"
+                       @bind="zoomPercent"
+                       @bind:event="oninput" />
+
+                <button type="button"
+                        class="secondary-button"
+                        @onclick="ZoomIn">
+                    +
+                </button>
+
+                <strong>@zoomPercent%</strong>
+
+            </div>
+
+            @* The game board handles keyboard and mouse input *@
+            <div class="game-board"
+                 @ref="gameBoard"
+                 tabindex="0"
+                 @onclick="FocusGameBoard"
+                 @onkeydown="HandleKeyDown"
+                 @onkeydown:preventDefault="true"
+                 @onwheel="HandleMouseWheel"
+                 @onwheel:preventDefault="true">
+
+                <svg class="game-svg"
+                     viewBox="@GetViewBox()"
+                     preserveAspectRatio="xMidYMid meet"
+                     role="img"
+                     aria-label="Live multiplayer Snake game board">
+
+                    @* Background grid pattern *@
+                    <defs>
+                        <pattern id="arena-grid"
+                                 width="60"
+                                 height="60"
+                                 patternUnits="userSpaceOnUse">
+
+                            <path d="M 60 0 L 0 0 0 60"
+                                  fill="none"
+                                  stroke="#334155"
+                                  stroke-width="1"
+                                  opacity="0.45" />
+                        </pattern>
+                    </defs>
+
+                    @* Draw the game world background *@
+                    <rect x="@(-Controller.World.Size / 2.0)"
+                          y="@(-Controller.World.Size / 2.0)"
+                          width="@Controller.World.Size"
+                          height="@Controller.World.Size"
+                          fill="url(#arena-grid)" />
+
+                    @* Draw all walls *@
+                    @foreach (var wall in Controller.World.Walls.Values)
+                    {
+                        <line x1="@wall.Start.X"
+                              y1="@wall.Start.Y"
+                              x2="@wall.End.X"
+                              y2="@wall.End.Y"
+                              stroke="#94a3b8"
+                              stroke-width="50"
+                              stroke-linecap="round" />
+                    }
+
+                    @* Draw all powerups *@
+                    @foreach (var powerup in Controller.World.Powerups.Values)
+                    {
+                        <circle cx="@powerup.Position.X"
+                                cy="@powerup.Position.Y"
+                                r="12"
+                                fill="#fb7185" />
+                    }
+
+                    @* Draw all snakes *@
+                    @foreach (var snake in Controller.World.Snakes.Values)
+                    {
+                        @if (snake.Body.Count >= 2)
+                        {
+                            var head = snake.Body[^1];
+
+                            <polyline points="@GetSnakePoints(snake)"
+                                      stroke="@GetSnakeColor(snake)"
+                                      stroke-width="18"
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      fill="none" />
+
+                            <circle cx="@head.X"
+                                    cy="@head.Y"
+                                    r="11"
+                                    fill="@GetSnakeColor(snake)" />
+                        }
+                    }
+
+                </svg>
+
+                <div class="board-overlay">
+                    CLICK THE BOARD TO ACTIVATE CONTROLS
+                </div>
+
+            </div>
+
+            @* Legend and keyboard debugging information *@
+            <div class="board-footer">
+
+                <div class="legend">
+
+                    <span>
+                        <i class="legend-dot you"></i> You
+                    </span>
+
+                    <span>
+                        <i class="legend-dot opponent"></i> Other snakes
+                    </span>
+
+                    <span>
+                        <i class="legend-dot dead"></i> Dead
+                    </span>
+
+                    <span>
+                        <i class="legend-dot food"></i> Powerups
+                    </span>
+
+                </div>
+
+                <div class="keyboard-debug">
+                    Key: <strong>@lastKeyPressed</strong>
+
+                    <span class="separator">·</span>
+
+                    Sent:
+                    <strong>@(lastDirection ?? "None")</strong>
+                </div>
+
+            </div>
+
+            @* Multiplayer leaderboard *@
+            <section class="leaderboard-card">
+
+                <div class="leaderboard-title">
+
+                    <h2>Leaderboard</h2>
+
+                    <span>LIVE SCORES</span>
+
+                </div>
+
+                <table class="score-table">
+
+                    <thead>
+                        <tr>
+                            <th>RANK</th>
+                            <th>PLAYER</th>
+                            <th>SCORE</th>
+                            <th>STATUS</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+
+                        @{
+                            int rank = 0;
+                        }
+
+                        @foreach (var snake in Controller.World.Snakes.Values
+                            .OrderByDescending(s => s.Score)
+                            .ThenBy(s => s.Name))
+                        {
+                            rank++;
+
+                            <tr class="@(snake.Id == Controller.World.PlayerId ? "own-row" : "")">
+
+                                <td>@rank</td>
+
+                                <td>
+                                    @snake.Name
+
+                                    @(snake.Id == Controller.World.PlayerId
+                                        ? "(You)" : "")
+                                </td>
+
+                                <td>
+                                    <strong>@snake.Score</strong>
+                                </td>
+
+                                <td>
+                                    @(snake.Alive ? "Alive" : "Respawning")
+                                </td>
+
+                            </tr>
+                        }
+
+                    </tbody>
+                </table>
+
+            </section>
+
+        </section>
+    }
+
+</main>
+
+@code {
+
+    // Server connection settings.
+    private string playerName = "";
+    private string host = "localhost";
+    private int port = 11000;
+
+    // Game interface state.
+    private bool isConnecting;
+    private bool isPlaying;
+    private bool focusBoardAfterRender;
+
+    private string status =
+        "Start the Snake server, then join the game.";
+
+    // Game board reference and keyboard debugging.
+    private ElementReference gameBoard;
+
+    private string lastKeyPressed = "None";
+    private string? lastDirection;
+
+    // Camera zoom percentage.
+    private int zoomPercent = 100;
+
+    /// <summary>
+    /// Gets the current player's snake from the game world.
+    /// </summary>
+    private Snake? CurrentSnake =>
+        Controller.World.Snakes.TryGetValue(
+            Controller.World.PlayerId, out var snake)
+            ? snake
+            : null;
+
+    /// <summary>
+    /// Returns the current player's status.
+    /// </summary>
+    private string PlayerStatus => CurrentSnake is null
+        ? "Spawning"
+        : CurrentSnake.Alive
+            ? "Alive"
+            : "Respawning";
+
+    /// <summary>
+    /// Connects the player to the Snake server
+    /// and displays the game interface.
+    /// </summary>
+    private async Task StartGame()
+    {
+        if (isConnecting || Controller.IsConnected)
+            return;
+
+        if (string.IsNullOrWhiteSpace(playerName))
+        {
+            status = "Please enter a player name.";
+            return;
+        }
+
+        isConnecting = true;
+        status = "Connecting to the server...";
+
+        try
+        {
+            await Controller.ConnectAsync(
+                host, port, playerName.Trim());
+
+            isPlaying = true;
+            focusBoardAfterRender = true;
+
+            lastKeyPressed = "None";
+            lastDirection = null;
+
+            status = "Connected.";
+        }
+        catch (Exception ex)
+        {
+            isPlaying = false;
+
+            status = $"Connection failed: {ex.Message}";
+        }
+        finally
+        {
+            isConnecting = false;
+        }
+    }
+
+    /// <summary>
+    /// Disconnects the player from the server
+    /// and returns to the welcome screen.
+    /// </summary>
+    private void EndGame()
+    {
+        Controller.Disconnect();
+
+        isPlaying = false;
+        focusBoardAfterRender = false;
+
+        lastKeyPressed = "None";
+        lastDirection = null;
+
+        status = "You left the game. You can start again.";
+    }
+
+    /// <summary>
+    /// Subscribes to game world update notifications.
+    /// </summary>
+    protected override void OnInitialized()
+    {
+        Controller.WorldUpdated += RefreshWorld;
+    }
+
+    /// <summary>
+    /// Refreshes the interface when game data changes.
+    /// </summary>
+    private void RefreshWorld()
+    {
+        _ = InvokeAsync(() =>
+        {
+            if (isPlaying && !Controller.IsConnected)
+            {
+                isPlaying = false;
+
+                status =
+                    "Connection lost. Check the server and try again.";
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>
+    /// Focuses the game board automatically
+    /// after the game screen appears.
+    /// </summary>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusBoardAfterRender &&
+            isPlaying &&
+            Controller.IsConnected)
+        {
+            focusBoardAfterRender = false;
+
+            await gameBoard.FocusAsync();
+        }
+    }
+
+    /// <summary>
+    /// Zooms in by increasing the zoom percentage.
+    /// A higher percentage displays a smaller area.
+    /// </summary>
+    private void ZoomIn()
+    {
+        zoomPercent = Math.Min(200, zoomPercent + 10);
+    }
+
+    /// <summary>
+    /// Zooms out by decreasing the zoom percentage.
+    /// A lower percentage displays a larger area.
+    /// </summary>
+    private void ZoomOut()
+    {
+        zoomPercent = Math.Max(35, zoomPercent - 10);
+    }
+
+    /// <summary>
+    /// Adjusts camera zoom using the mouse wheel.
+    /// Scrolling up zooms in and scrolling down zooms out.
+    /// </summary>
+    /// <param name="e">The mouse wheel event.</param>
+    private void HandleMouseWheel(WheelEventArgs e)
+    {
+        if (e.DeltaY < 0)
+        {
+            ZoomIn();
+        }
+        else if (e.DeltaY > 0)
+        {
+            ZoomOut();
+        }
+    }
+
+    /// <summary>
+    /// Calculates the camera position and visible area
+    /// based on the player's snake and zoom percentage.
+    /// </summary>
+    /// <returns>The SVG viewBox coordinates.</returns>
+    private string GetViewBox()
+    {
+        int worldSize = Controller.World.Size;
+
+        // Use a default view if the world is unavailable.
+        if (worldSize <= 0)
+        {
+            return "0 0 700 700";
+        }
+
+        // Calculate the visible portion of the world.
+        // Higher zoom values create a closer view.
+        double viewSize = Math.Min(
+            700 * 100.0 / zoomPercent,
+            worldSize);
+
+        // Follow the current player's snake.
+        if (CurrentSnake is { Body.Count: > 0 } player)
+        {
+            GamePoint head = player.Body[^1];
+
+            double x = head.X - viewSize / 2;
+            double y = head.Y - viewSize / 2;
+
+            return FormattableString.Invariant(
+                $"{x} {y} {viewSize} {viewSize}");
+        }
+
+        // Center the camera if the player has no snake.
+        double half = viewSize / 2;
+
+        return FormattableString.Invariant(
+            $"{-half} {-half} {viewSize} {viewSize}");
+    }
+
+    /// <summary>
+    /// Converts a snake's body coordinates into
+    /// the format required by an SVG polyline.
+    /// </summary>
+    /// <param name="snake">The snake to draw.</param>
+    /// <returns>The formatted SVG points.</returns>
+    private string GetSnakePoints(Snake snake)
+    {
+        return string.Join(" ", snake.Body.Select(point =>
+            point.X.ToString(CultureInfo.InvariantCulture)
+            + ","
+            + point.Y.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>
+    /// Returns a different color for the current player,
+    /// other players, and dead snakes.
+    /// </summary>
+    /// <param name="snake">The snake to color.</param>
+    /// <returns>The SVG color.</returns>
+    private string GetSnakeColor(Snake snake)
+    {
+        if (!snake.Alive)
+        {
+            return "#fb7185";
+        }
+
+        return snake.Id == Controller.World.PlayerId
+            ? "#4ade80"
+            : "#38bdf8";
+    }
+
+    /// <summary>
+    /// Gives keyboard focus to the game board.
+    /// </summary>
+    private async Task FocusGameBoard()
+    {
+        await gameBoard.FocusAsync();
+    }
+
+    /// <summary>
+    /// Detects WASD and arrow key presses and sends
+    /// movement commands to the Snake server.
+    /// </summary>
+    /// <param name="e">The keyboard event.</param>
+    private void HandleKeyDown(KeyboardEventArgs e)
+    {
+        lastKeyPressed = e.Key;
+
+        string? direction = e.Key.ToLowerInvariant() switch
+        {
+            "w" or "arrowup" => "up",
+            "s" or "arrowdown" => "down",
+            "a" or "arrowleft" => "left",
+            "d" or "arrowright" => "right",
+            _ => null
+        };
+
+        if (direction == null || !Controller.IsConnected)
+        {
+            return;
+        }
+
+        Controller.SendDirection(direction);
+
+        lastDirection = direction;
+    }
+
+    /// <summary>
+    /// Unsubscribes from world updates and closes
+    /// the connection when the component is disposed.
+    /// </summary>
+    public void Dispose()
+    {
+        Controller.WorldUpdated -= RefreshWorld;
+        Controller.Disconnect();
+    }
+}
